@@ -35,7 +35,7 @@ services:
       - MINIO_ROOT_PASSWORD=$AWS_SECRET_ACCESS_KEY
       - NO_PROXY=localhost
       - no_proxy=localhost
-    command: server /data --console-address ":9001"
+    command: ["minio", "server", "/data", "--console-address", ":9001"]
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
       interval: 60s
@@ -55,9 +55,9 @@ services:
       - MINIO_PASSWORD=$AWS_SECRET_ACCESS_KEY
     entrypoint: >
       /bin/sh -c "
-      /usr/bin/mc config host add cms_minio http://minio:9000 $${MINIO_USERNAME} $${MINIO_PASSWORD}
-      && if ! /usr/bin/mc ls cms_minio/cms-model-bucket 2>/dev/null; then
-        /usr/bin/mc mb cms_minio/cms-model-bucket;
+      mc config host add cms_minio http://minio:9000 $${MINIO_USERNAME} $${MINIO_PASSWORD}
+      && if ! mc ls cms_minio/cms-model-bucket 2>/dev/null; then
+        mc mb cms_minio/cms-model-bucket;
       fi
       "
     depends_on:
