@@ -819,7 +819,10 @@ class HuggingFaceLlmUnsupervisedTrainer(UnsupervisedTrainer, _HuggingFaceLlmTrai
                 else:
                     logger.info("Loading a new model copy for training...")
                     copied_model_pack_path = self._make_model_file_copy(self._model_pack_path, run_id)
-                    model, tokenizer = self._model_service.load_model(copied_model_pack_path)
+                    model, tokenizer = self._model_service.load_model(
+                        copied_model_pack_path,
+                        trust_remote_code=getattr(self._model_service, "_trust_remote_code", False),
+                    )
                     copied_model_directory = os.path.join(
                         os.path.dirname(copied_model_pack_path),
                         get_model_data_package_base_name(copied_model_pack_path),

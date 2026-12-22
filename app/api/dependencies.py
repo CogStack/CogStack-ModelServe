@@ -5,6 +5,7 @@ from typing_extensions import Annotated
 
 from fastapi import HTTPException, Query
 from starlette.status import HTTP_400_BAD_REQUEST
+
 from typing import Optional
 from app.config import Settings
 from app.domain import ModelType

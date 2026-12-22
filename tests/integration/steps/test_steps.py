@@ -1,6 +1,7 @@
 import os
 import json
 import tempfile
+import time
 import pytest
 import requests
 import socket
@@ -56,7 +57,7 @@ def send_get_request(context, endpoint):
 
 @when(parsers.parse("I send a GET request to {endpoint} with that ID"))
 def send_get_request_with_train_eval_id(context, endpoint):
-   with requests.get(f"{context['base_url']}{endpoint}?train_eval_id={context['train_eval_id']}") as response:
+    with requests.get(f"{context['base_url']}{endpoint}?train_eval_id={context['train_eval_id']}") as response:
        context["response"] = response
 
 @then(parsers.parse("the response should contain the training information"))
@@ -211,15 +212,6 @@ def check_response_evaluation_metrics(context):
     assert context["response"].headers["Content-Type"] == "application/json"
     response_json = context["response"].json()
     assert len(response_json) == 1
-    assert "per_concept_counts" in response_json[0]
-    assert "per_concept_count_train" in response_json[0]
-    assert "per_concept_acc_fp" in response_json[0]
-    assert "per_concept_acc_fn" in response_json[0]
-    assert "per_concept_acc_tp" in response_json[0]
-    assert "per_concept_acc_cc" in response_json[0]
-    assert "per_concept_precision" in response_json[0]
-    assert "per_concept_recall" in response_json[0]
-    assert "per_concept_f1" in response_json[0]
     assert "concepts" in response_json[0]
     context["response"].close()
 

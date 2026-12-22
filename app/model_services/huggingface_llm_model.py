@@ -104,6 +104,7 @@ class HuggingFaceLlmModel(AbstractModelService):
         self.model_name = model_name or "HuggingFace LLM model"
         self.is_quantised = False
         self.digest = "sha256:" + hashlib.sha256(f"{model_name} {base_model_file}".encode()).hexdigest()
+        self._trust_remote_code = False
 
     @property
     def model(self) -> PreTrainedModel:
@@ -172,6 +173,7 @@ class HuggingFaceLlmModel(AbstractModelService):
         *args: Tuple,
         load_in_4bit: bool = False,
         load_in_8bit: bool = False,
+        trust_remote_code: bool = False,
         **kwargs: Dict[str, Any]
     ) -> Tuple[PreTrainedModel, PreTrainedTokenizerBase]:
         """
@@ -194,7 +196,7 @@ class HuggingFaceLlmModel(AbstractModelService):
         model_path = os.path.join(os.path.dirname(model_file_path), get_model_data_package_base_name(model_file_path))
         if unpack_model_data_package(model_file_path, model_path):
             try:
-                config = AutoConfig.from_pretrained(model_path)
+                config = AutoConfig.from_pretrained(model_path, trust_remote_code=trust_remote_code)
                 enable_sdpa_attn = get_settings().ENABLE_SPDA_ATTN == "true"
 
                 if "quantization_config" in config.to_dict():
@@ -205,6 +207,7 @@ class HuggingFaceLlmModel(AbstractModelService):
                             model_path=model_path,
                             device_map="auto",
                             low_cpu_mem_usage=True,
+                            trust_remote_code=trust_remote_code,
                         )
                     else:
                         model = HuggingFaceLlmModel._load_causal_lm(
@@ -212,6 +215,7 @@ class HuggingFaceLlmModel(AbstractModelService):
                             model_path=model_path,
                             device_map={"": get_settings().DEVICE},
                             low_cpu_mem_usage=True,
+                            trust_remote_code=trust_remote_code,
                         )
                 else:
                     if load_in_4bit:
@@ -228,6 +232,7 @@ class HuggingFaceLlmModel(AbstractModelService):
                                 quantization_config=bnb_config,
                                 device_map="auto",
                                 low_cpu_mem_usage=True,
+                                trust_remote_code=trust_remote_code,
                             )
                         else:
                             model = HuggingFaceLlmModel._load_causal_lm(
@@ -236,6 +241,7 @@ class HuggingFaceLlmModel(AbstractModelService):
                                 quantization_config=bnb_config,
                                 device_map={"": get_settings().DEVICE},
                                 low_cpu_mem_usage=True,
+                                trust_remote_code=trust_remote_code,
                             )
                     elif load_in_8bit:
                         bnb_config = BitsAndBytesConfig(
@@ -251,6 +257,7 @@ class HuggingFaceLlmModel(AbstractModelService):
                                 quantization_config=bnb_config,
                                 device_map="auto",
                                 low_cpu_mem_usage=True,
+                                trust_remote_code=trust_remote_code,
                             )
                         else:
                             model = HuggingFaceLlmModel._load_causal_lm(
@@ -259,6 +266,7 @@ class HuggingFaceLlmModel(AbstractModelService):
                                 quantization_config=bnb_config,
                                 device_map={"": get_settings().DEVICE},
                                 low_cpu_mem_usage=True,
+                                trust_remote_code=trust_remote_code,
                             )
                     else:
                         if get_settings().DEVICE == Device.DEFAULT.value:
@@ -268,6 +276,7 @@ class HuggingFaceLlmModel(AbstractModelService):
                                 device_map="auto",
                                 low_cpu_mem_usage=True,
                                 dtype=torch.float16 if has_turing_generation_gpu() else torch.bfloat16,
+                                trust_remote_code=trust_remote_code,
                             )
                         else:
                             model = HuggingFaceLlmModel._load_causal_lm(
@@ -276,12 +285,14 @@ class HuggingFaceLlmModel(AbstractModelService):
                                 device_map={"": get_settings().DEVICE},
                                 low_cpu_mem_usage=True,
                                 dtype=torch.float16 if has_turing_generation_gpu() else torch.bfloat16,
+                                trust_remote_code=trust_remote_code,
                             )
                 ensure_tensor_contiguity(model)
                 tokenizer = AutoTokenizer.from_pretrained(
                     model_path,
                     model_max_length=resolve_safe_max_model_length(model.config),
                     do_lower_case=False,
+                    trust_remote_code=trust_remote_code,
                 )
                 ensure_pad_token(model, tokenizer)
                 logger.info("Model package loaded from %s", os.path.normpath(model_file_path))
@@ -295,6 +306,7 @@ class HuggingFaceLlmModel(AbstractModelService):
     def init_model(self,
         load_in_4bit: bool = False,
         load_in_8bit: bool = False,
+        trust_remote_code: bool = False,
         *args: Any,
         **kwargs: Any,
     ) -> None:
@@ -315,8 +327,12 @@ class HuggingFaceLlmModel(AbstractModelService):
         ]):
             logger.warning("Model service is already initialised and can be initialised only once")
         else:
+            self._trust_remote_code = trust_remote_code
             self._model, self._tokenizer = self.load_model(
-                self._model_pack_path, load_in_4bit=load_in_4bit, load_in_8bit=load_in_8bit
+                self._model_pack_path,
+                load_in_4bit=load_in_4bit,
+                load_in_8bit=load_in_8bit,
+                trust_remote_code=trust_remote_code,
             )
             if self._config.OVERRIDE_CHAT_TEMPLATE:
                 self._tokenizer.chat_template = self._config.OVERRIDE_CHAT_TEMPLATE
@@ -328,7 +344,10 @@ class HuggingFaceLlmModel(AbstractModelService):
                     else os.path.join(self._model_parent_dir, self._config.ASSISTANT_MODEL_FULL_PATH)
                 )
                 self._assistant_model, self._assistant_tokenizer = self.load_model(
-                    assistant_model_path, load_in_4bit=load_in_4bit, load_in_8bit=load_in_8bit
+                    assistant_model_path,
+                    load_in_4bit=load_in_4bit,
+                    load_in_8bit=load_in_8bit,
+                    trust_remote_code=trust_remote_code,
                 )
 
             if (non_default_device_is_available(get_settings().DEVICE) and
@@ -411,15 +430,15 @@ class HuggingFaceLlmModel(AbstractModelService):
     def generate(
         self,
         prompt: str,
-        min_tokens: int = 64,
-        max_tokens: int = 512,
+        min_tokens: int = 0,
+        max_tokens: int = 2048,
         num_beams: int = 1,
         temperature: float = 0.7,
         top_p: float = 0.9,
         stop_sequences: Optional[List[str]] = None,
         report_tokens: Optional[Callable[..., None]] = None,
         ensure_full_sentences: bool = False,
-        json_schema_parser: Optional[Any] = None,
+        constraint_parser: Optional[Any] = None,
         prefix_prompt: Optional[str] = None,
         *args: Tuple,
         **kwargs: Dict[str, Any],
@@ -429,15 +448,15 @@ class HuggingFaceLlmModel(AbstractModelService):
 
         Args:
             prompt (str): The prompt for the text generation
-            min_tokens (int): The minimum number of tokens to generate. Defaults to 64.
-            max_tokens (int): The maximum number of tokens to generate. Defaults to 512.
+            min_tokens (int): The minimum number of tokens to generate. Defaults to 0.
+            max_tokens (int): The maximum number of tokens to generate. Defaults to 2048.
             num_beams (int): The number of beams for beam search. Defaults to 1.
             temperature (float): The temperature for the text generation. Defaults to 0.7.
             top_p (float): The Top-P value for nucleus sampling. Defaults to 0.9.
             stop_sequences (Optional[List[str]]): List of strings that will stop generation when encountered. Defaults to None.
             report_tokens (Optional[Callable[[str], None]]): The callback function to send metrics. Defaults to None.
             ensure_full_sentences (bool): Whether to generate full sentences only. Defaults to False.
-            json_schema_parser (Optional[Any]): The JSON schema parser or compiled grammar for validating the generated text. Defaults to None.
+            constraint_parser (Optional[Any]): The JSON schema parser or compiled grammar for validating the generated text. Defaults to None.
             prefix_prompt (Optional[str]): The prefix prompt to be used for generation. Defaults to None.
 
         Returns:
@@ -450,7 +469,7 @@ class HuggingFaceLlmModel(AbstractModelService):
             "stop_sequences": stop_sequences,
             "ensure_full_sentences": ensure_full_sentences,
             "report_tokens": report_tokens,
-            "json_schema_parser": json_schema_parser,
+            "constraint_parser": constraint_parser,
             "prefix_prompt": prefix_prompt,
             "request_received_time": time.monotonic(),
             "batch_key": (
@@ -459,7 +478,7 @@ class HuggingFaceLlmModel(AbstractModelService):
                 num_beams,
                 temperature,
                 top_p,
-                self._constrained_decoder.get_schema_hash(json_schema_parser),
+                self._constrained_decoder.get_schema_hash(constraint_parser),
                 (PrefixCache.key(prefix_prompt) if prefix_prompt else None),
             ),
         }
@@ -477,15 +496,15 @@ class HuggingFaceLlmModel(AbstractModelService):
     async def generate_async(
         self,
         prompt: str,
-        min_tokens: int = 64,
-        max_tokens: int = 512,
+        min_tokens: int = 0,
+        max_tokens: int = 2048,
         num_beams: int = 1,
         temperature: float = 0.7,
         top_p: float = 0.9,
         stop_sequences: Optional[List[str]] = None,
         report_tokens: Optional[Callable[..., None]] = None,
         ensure_full_sentences: bool = False,
-        json_schema_parser: Optional[Any] = None,
+        constraint_parser: Optional[Any] = None,
         prefix_prompt: Optional[str] = None,
         *args: Tuple,
         **kwargs: Dict[str, Any],
@@ -495,15 +514,15 @@ class HuggingFaceLlmModel(AbstractModelService):
 
         Args:
             prompt (str): The prompt for the text generation.
-            max_tokens (int): The maximum number of tokens to generate. Defaults to 512.
-            min_tokens (int): The minimum number of tokens to generate. Defaults to 64.
+            max_tokens (int): The maximum number of tokens to generate. Defaults to 2048.
+            min_tokens (int): The minimum number of tokens to generate. Defaults to 0.
             num_beams (int): The number of beams for beam search. Defaults to 1.
             temperature (float): The temperature for the text generation. Defaults to 0.7.
             top_p (float): The Top-P value for nucleus sampling. Defaults to 0.9.
             stop_sequences (Optional[List[str]]): List of strings that will stop generation when encountered. Defaults to None.
             report_tokens (Optional[Callable[[str], None]]): The callback function to send metrics. Defaults to None.
             ensure_full_sentences (bool): Whether to generate full sentences only. Defaults to False.
-            json_schema_parser (Optional[Any]): The JSON schema parser or compiled grammar for validating the generated text. Defaults to None.
+            constraint_parser (Optional[Any]): The JSON schema parser or compiled grammar for validating the generated text. Defaults to None.
             prefix_prompt  (Optional[str]): The prefix prompt to be used for generation. Defaults to None.
 
         Returns:
@@ -568,7 +587,7 @@ class HuggingFaceLlmModel(AbstractModelService):
         )
 
         max_tokens = max(min_tokens, max_tokens)
-        use_constrained_tokens = json_schema_parser is not None
+        use_constrained_tokens = constraint_parser is not None
 
         streamer = AsyncTextIteratorStreamer(
             self.tokenizer,
@@ -591,8 +610,8 @@ class HuggingFaceLlmModel(AbstractModelService):
             temperature=temperature if do_sample else None,
             top_p=top_p if do_sample else None,
             top_k=0 if do_sample else None,
-            repetition_penalty=(1.0 if use_constrained_tokens else 1.2),
-            no_repeat_ngram_size=(0 if use_constrained_tokens else 3),
+            repetition_penalty=1.0,
+            no_repeat_ngram_size=0,
             pad_token_id=self.tokenizer.pad_token_id,
             renormalize_logits=False,
             stopping_criteria=StoppingCriteriaList(
@@ -615,7 +634,7 @@ class HuggingFaceLlmModel(AbstractModelService):
         if use_constrained_tokens:
             generation_kwargs = self._constrained_decoder.apply_grammar_constraint(
                 generation_kwargs,
-                json_schema_parser,
+                constraint_parser,
                 tokenizer=self.tokenizer,
                 vocab_size=getattr(self.model.config, "vocab_size", None),
             )
@@ -707,7 +726,7 @@ class HuggingFaceLlmModel(AbstractModelService):
             if generation_future.done():
                 generation_future.result()
 
-            logger.debug("Decoded raw output: %s",full_output[:200])
+            logger.debug("Decoded raw output: %s",full_output)
             prompt_token_num = (
                 full_prompt_len
                 if isinstance(full_prompt_len, int)
@@ -732,10 +751,12 @@ class HuggingFaceLlmModel(AbstractModelService):
             )
             yield GenerationResult(
                 text=full_output,
+                text_raw=full_output,
                 prompt_token_num=prompt_token_num,
                 completion_token_num=completion_token_num,
                 ttft_ms=int(ttft_milliseconds),
                 tpot_ms=int(tpot_milliseconds),
+                reused_token_num=prefix_len,
                 timed_out=timeout_criteria._triggered,
             )
         except Exception as e:
@@ -751,7 +772,7 @@ class HuggingFaceLlmModel(AbstractModelService):
 
     def create_embeddings(
         self,
-        text: Union[str, List[str]],
+        text: Union[str, List[str], List[int], List[List[int]]],
         *args: Any,
         **kwargs: Any
     ) -> Union[List[float], List[List[float]]]:
@@ -759,7 +780,7 @@ class HuggingFaceLlmModel(AbstractModelService):
         Creates embeddings for a given text or list of texts using the model's hidden states.
 
         Args:
-            text (Union[str, List[str]]): The text(s) to be embedded.
+            text (Union[str, List[str], List[int], List[List[int]]]): The text(s) or token IDs or a list of token IDs to be embedded.
             *args (Any): Additional positional arguments to be passed to this method.
             **kwargs (Any): Additional keyword arguments to be passed to this method.
 
@@ -772,13 +793,26 @@ class HuggingFaceLlmModel(AbstractModelService):
 
         self.model.eval()
 
-        texts = [text] if isinstance(text, str) else text
+        return_single = False
+        if isinstance(text, str):
+            texts = [text]
+            return_single = True
+        elif isinstance(text, list) and all(isinstance(t, int) for t in text):
+            texts = [text]  # type: ignore
+            return_single = True
+        else:
+            texts = text    # type: ignore
+
         all_embeddings = []
 
         for txt in texts:
-            inputs = self.tokenizer(txt, add_special_tokens=False, truncation=False, padding=False)
-            input_ids = inputs["input_ids"]
-            attention_mask = inputs["attention_mask"]
+            if all(isinstance(t, int) for t in txt):
+                input_ids = txt
+                attention_mask = [1] * len(input_ids)
+            else:
+                inputs = self.tokenizer(txt, add_special_tokens=False, truncation=False, padding=False)
+                input_ids = inputs["input_ids"]
+                attention_mask = inputs["attention_mask"]
             window_size = max(resolve_safe_max_model_length(self.model.config) - 2, 1)
             chunk_embeddings = []
 
@@ -811,7 +845,12 @@ class HuggingFaceLlmModel(AbstractModelService):
             l2_normalised = torch.nn.functional.normalize(final_embedding, p=2, dim=1)
             all_embeddings.append(l2_normalised.float().cpu().numpy().tolist()[0])
 
-        return all_embeddings[0] if isinstance(text, str) else all_embeddings
+        return all_embeddings[0] if return_single else all_embeddings
+
+    def tokenize(self, text: Union[str, List[str]], add_special_tokens: bool = False, padding: bool = False, *args: Any, **kwargs: Any) -> List[List[Union[str, int]]]:
+        if isinstance(text, str):
+            return [self.tokenizer(text, add_special_tokens=add_special_tokens, padding=padding, *args, **kwargs).input_ids]
+        return self.tokenizer(text, add_special_tokens=add_special_tokens, padding=padding, *args, **kwargs).input_ids
 
     def train_supervised(
         self,
@@ -997,9 +1036,9 @@ class HuggingFaceLlmModel(AbstractModelService):
         """Wrap streamer to monitor both streamer queue and thread pool execution future.
         If the future fails, propagate the exception immediately."""
         async_generation_future = asyncio.wrap_future(generation_future)
-        while not async_generation_future.done():
+        while True:
             next_token_task = asyncio.create_task(streamer.__anext__())
-            done, pending = await asyncio.wait(
+            done, _ = await asyncio.wait(
                 [next_token_task, async_generation_future],
                 return_when=asyncio.FIRST_COMPLETED,
             )
@@ -1010,17 +1049,25 @@ class HuggingFaceLlmModel(AbstractModelService):
                     yield content
                 except StopAsyncIteration:
                     return
+                if async_generation_future.done():
+                    exc = async_generation_future.exception()
+                    if exc is not None:
+                        raise exc
             else:
-                next_token_task.cancel()
-                try:
-                    await next_token_task
-                except asyncio.CancelledError:
-                    pass
+                exc = async_generation_future.exception()
+                if exc is not None:
+                    next_token_task.cancel()
+                    raise exc
 
-        # Check for thread execution exception
-        exc = async_generation_future.exception()
-        if exc is not None:
-            raise exc
+                try:
+                    content = await next_token_task
+                    yield content
+                except StopAsyncIteration:
+                    return
+
+                async for content in streamer:
+                    yield content
+                return
 
     def _process_batched_requests(self, requests: List[Dict[str, Any]]) -> None:
         for req in requests:
@@ -1116,8 +1163,8 @@ class HuggingFaceLlmModel(AbstractModelService):
             assert prompt_lens is not None
             assert full_prompt_lens is not None
             min_tokens, max_tokens, num_beams, temperature, top_p, _, _ = requests[0]["batch_key"]
-            json_schema_parser = requests[0].get("json_schema_parser")
-            use_constrained_tokens = json_schema_parser is not None
+            constraint_parser = requests[0].get("constraint_parser")
+            use_constrained_tokens = constraint_parser is not None
             do_sample = (num_beams == 1) and temperature > 0.0
             generation_kwargs = dict(
                 inputs=batch_input_ids,
@@ -1131,8 +1178,8 @@ class HuggingFaceLlmModel(AbstractModelService):
                 temperature=temperature if do_sample else None,
                 top_p=top_p if do_sample else None,
                 top_k=0 if do_sample else None,
-                repetition_penalty=(1.0 if use_constrained_tokens else 1.2),
-                no_repeat_ngram_size=(0 if use_constrained_tokens else 3),
+                repetition_penalty=1.0,
+                no_repeat_ngram_size=0,
                 pad_token_id=self.tokenizer.pad_token_id,
                 renormalize_logits=False,
                 stopping_criteria=StoppingCriteriaList(
@@ -1155,7 +1202,7 @@ class HuggingFaceLlmModel(AbstractModelService):
             if use_constrained_tokens:
                 generation_kwargs = self._constrained_decoder.apply_grammar_constraint(
                     generation_kwargs,
-                    json_schema_parser,
+                    constraint_parser,
                     tokenizer=self.tokenizer,
                     vocab_size=getattr(self.model.config, "vocab_size", None),
                 )
@@ -1173,7 +1220,8 @@ class HuggingFaceLlmModel(AbstractModelService):
             for idx, req in enumerate(requests):
                 completion_ids = sequences[idx][prompt_lens[idx]:]
                 generated_text = self.tokenizer.decode(completion_ids, skip_special_tokens=True)
-                logger.debug("Decoded raw output (batched): %s",generated_text[:200])
+                generated_text_raw = self.tokenizer.decode(completion_ids, skip_special_tokens=False)
+                logger.debug("Decoded raw output (batched): %s",generated_text)
                 if use_constrained_tokens:
                     generated_text = extract_json_string(generated_text)
                 else:
@@ -1208,6 +1256,7 @@ class HuggingFaceLlmModel(AbstractModelService):
                 if not req["future"].done():
                     req["future"].set_result(GenerationResult(
                         text=generated_text,
+                        text_raw=generated_text_raw,
                         prompt_token_num=prompt_token_num,
                         completion_token_num=completion_token_num,
                         ttft_ms=-1,

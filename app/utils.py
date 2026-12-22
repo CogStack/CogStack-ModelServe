@@ -1,5 +1,4 @@
 import shutil
-
 import json
 import socket
 import random
@@ -16,7 +15,6 @@ import torch
 import tarfile
 import zipfile
 import re
-import uuid
 import numpy as np
 import pandas as pd
 from packaging.markers import Marker
@@ -37,9 +35,20 @@ from urllib.parse import ParseResult
 from functools import lru_cache
 from typing import List, Optional, Dict, Callable, Any, Union, Type, TypeVar, Tuple
 from app.config import Settings
-from app.domain import Annotation, Entity, CodeType, ModelType, Device, PromptMessage, PromptRole, OpenAIFunctionTool
-from app.exception import ManagedModelException
+from app.domain import (
+    Annotation,
+    Entity,
+    CodeType,
+    ModelType,
+    Device,
+    PromptMessage,
+    PromptRole,
+    OpenAIFunctionTool,
+    OpenAIResponseFormat,
+)
+from app.exception import ManagedModelException, ClientException
 from app.processors.prompt_factory import PromptFactory
+from app.processors.tool_parser import ToolParser
 
 
 @lru_cache
@@ -127,7 +136,7 @@ def send_gelf_message(message: str, gelf_input_uri: ParseResult) -> None:
         gelf_input_uri (ParseResult): The URI where the GELF message should be sent.
     """
 
-    message = {
+    msg_obj = {
         "version": "1.1",
         "host": socket.gethostname(),
         "short_message": message,
@@ -138,7 +147,7 @@ def send_gelf_message(message: str, gelf_input_uri: ParseResult) -> None:
     sock.connect((gelf_input_uri.hostname, gelf_input_uri.port))
 
     message_id = struct.pack("<Q", random.getrandbits(64))
-    sock.sendall(b"\x1e\x0f" + message_id + b"\x00\x00" + bytes(json.dumps(message), "utf-8"))
+    sock.sendall(b"\x1e\x0f" + message_id + b"\x00\x00" + bytes(json.dumps(msg_obj), "utf-8"))
     sock.close()
 
 
@@ -815,6 +824,7 @@ def quantize_and_save_model(
     output_model_path: Optional[str] = None,
     load_in_4bit: bool = False,
     load_in_8bit: bool = True,
+    trust_remote_code: bool = False,
 ) -> str:
     """
     Quantises and saves a Hugging Face model using the specified precision.
@@ -853,9 +863,10 @@ def quantize_and_save_model(
             model = AutoModel.from_pretrained(
                 hf_model_path,
                 quantization_config=bnb_config,
-                device_map="auto"
+                device_map="auto",
+                trust_remote_code=trust_remote_code,
             )
-            tokenizer = AutoTokenizer.from_pretrained(hf_model_path)
+            tokenizer = AutoTokenizer.from_pretrained(hf_model_path, trust_remote_code=trust_remote_code)
             model.save_pretrained(output_model_path if output_model_path is not None else hf_model_path)
             tokenizer.save_pretrained(output_model_path if output_model_path is not None else hf_model_path)
         return hf_model_path if output_model_path is None else output_model_path
@@ -962,15 +973,9 @@ def get_prompt_from_messages(
                 hasattr(tokenizer, "chat_template"),
                 tokenizer.chat_template,
             ]):
-                tool_payloads = None
-                if tools is not None:
-                    tool_payloads = [
-                        dump_pydantic_object_to_dict(tool) if not isinstance(tool, dict) else tool
-                        for tool in tools
-                    ]
                 return tokenizer.apply_chat_template(
                     [dump_pydantic_object_to_dict(message) for message in prompt_messages],
-                    tools=tool_payloads,
+                    tools=tools,
                     tokenize=False,
                     add_generation_prompt=add_generation_prompt,
                     enable_thinking=False,
@@ -982,15 +987,9 @@ def get_prompt_from_messages(
             ]):
                 # This largely depends on how older versions of HF tokenizers behave and may not work universally
                 tokenizer.chat_template = tokenizer.default_chat_template
-                tool_payloads = None
-                if tools is not None:
-                    tool_payloads = [
-                        dump_pydantic_object_to_dict(tool) if not isinstance(tool, dict) else tool
-                        for tool in tools
-                    ]
                 return tokenizer.apply_chat_template(
                     [dump_pydantic_object_to_dict(message) for message in prompt_messages],
-                    tools=tool_payloads,
+                    tools=tools,
                     tokenize=False,
                     add_generation_prompt=add_generation_prompt,
                     enable_thinking=False,
@@ -998,7 +997,12 @@ def get_prompt_from_messages(
             system_content = ""
             prompt_parts: List[str] = []
             for message in prompt_messages:
-                content = message.content.strip()
+                if message.content is None:
+                    content = ""
+                elif isinstance(message.content, list):
+                    content = "".join(c["text"] for c in message.content if isinstance(c, dict) and "text" in c)
+                else:
+                    content = message.content.strip()
                 if message.role == PromptRole.SYSTEM:
                     system_content = content
                 elif message.role == PromptRole.USER:
@@ -1033,8 +1037,8 @@ def get_prompt_from_messages(
         assistant_idx = next(
             (
                 idx
-                for idx, message in enumerate(truncated_messages[start_idx:], start=start_idx)
-                if message.role == PromptRole.ASSISTANT
+                for idx, msg in enumerate(truncated_messages[start_idx:], start=start_idx)
+                if msg.role == PromptRole.ASSISTANT
             ),
             None,
         )
@@ -1048,100 +1052,17 @@ def get_prompt_from_messages(
 
     return prompt
 
-def extract_tool_calls(text: str) -> List[Dict[str, Any]]:
+def extract_tool_calls(text: str, eos_token: Optional[str] = None) -> List[Dict[str, Any]]:
     """Extracts tool calls from the generated text.
 
     Arguments:
         text (str): The text to extract the tool calls from.
+        eos_token (Optional[str]): The end-of-sequence token to strip before parsing.
 
     Returns:
         List[Dict[str, Any]]: A list of tool calls.
     """
-    mistral_match = re.search(r"\[TOOL_CALLS\]\s*\[", text)
-    if mistral_match:
-        json_start = mistral_match.end() - 1
-        try:
-            decoder = json.JSONDecoder()
-            tool_calls, _ = decoder.raw_decode(text, json_start)
-            results: List[Dict[str, Any]] = []
-            for tool_call in tool_calls:
-                name = tool_call.get("name")
-                arguments = tool_call.get("arguments", {})
-                call_id = tool_call.get("id") or f"call_{uuid.uuid4().hex[:9]}"
-                results.append({
-                    "id": call_id,
-                    "type": "function",
-                    "function": {
-                        "name": name,
-                        "arguments": json.dumps(arguments),
-                    },
-                })
-            return results
-        except Exception:
-            pass
-
-    deepseek_match = re.search(r"<｜tool▁call▁begin｜>", text)
-    if deepseek_match:
-        sep_idx = text.find("<｜tool▁sep｜>", deepseek_match.end())
-        if sep_idx != -1:
-            name_start = sep_idx + len("<｜tool▁sep｜>")
-            name_end = text.find("\n", name_start)
-            if name_end != -1:
-                name = text[name_start:name_end].strip()
-                json_block_start = text.find("```json", name_end)
-                if json_block_start != -1:
-                    json_start = text.find("{", json_block_start)
-                    if json_start != -1:
-                        try:
-                            decoder = json.JSONDecoder()
-                            arguments, _ = decoder.raw_decode(text, json_start)
-                            return [{
-                                "id": f"call_{uuid.uuid4().hex[:9]}",
-                                "type": "function",
-                                "function": {
-                                    "name": name,
-                                    "arguments": json.dumps(arguments),
-                                },
-                            }]
-                        except Exception:
-                            pass
-
-    gpt_oss_matches = list(re.finditer(r"functions\.(?P<name>[A-Za-z0-9_]+)\s+json", text))
-    if gpt_oss_matches:
-        results = []
-        for match in gpt_oss_matches:
-            name = match.group("name")
-            json_start = text.find("{", match.end())
-            if json_start == -1:
-                continue
-            depth = 0
-            json_end = None
-            for idx in range(json_start, len(text)):
-                char = text[idx]
-                if char == "{":
-                    depth += 1
-                elif char == "}":
-                    depth -= 1
-                    if depth == 0:
-                        json_end = idx + 1
-                        break
-            if json_end is None:
-                continue
-            try:
-                args = json.loads(text[json_start:json_end])
-                results.append({
-                    "id": f"call_{uuid.uuid4().hex}",
-                    "type": "function",
-                    "function": {
-                        "name": name,
-                        "arguments": json.dumps(args),
-                    },
-                })
-            except Exception:
-                continue
-        return results
-
-    return []
+    return ToolParser().extract_tool_calls(text, eos_token)
 
 
 def extract_json_string(text: str) -> str:
@@ -1312,6 +1233,69 @@ def save_model_to_clean_directory(
         safe_serialization=safe_serialization,
     )
     tokenizer.save_pretrained(model_directory)
+
+
+def validate_json_mode_context(
+    response_format: Optional[OpenAIResponseFormat],
+    messages: Optional[List[PromptMessage]],
+) -> None:
+    """
+    Validates that the conversation context contains the string "JSON".
+
+    Args:
+        response_format (Optional[OpenAIResponseFormat]): The response format to check against.
+        messages (Optional[List[PromptMessage]]): The list of prompt messages to check for the presence of the string "JSON".
+
+    """
+    if response_format is None or response_format.type != "json_object":
+        return
+    context_parts: List[str] = []
+    for message in messages or []:
+        if message.content:
+            if isinstance(message.content, list):
+                context_parts.append(
+                    "".join(c["text"] for c in message.content if isinstance(c, dict) and "text" in c)
+                )
+            else:
+                context_parts.append(message.content.strip())
+
+    context_text = "\n".join(context_parts)
+    if "json" not in context_text.lower():
+        raise ClientException(
+            "When using response_format type 'json_object', the string 'JSON' must "
+            "appear somewhere in the conversation context (e.g. via the system message) "
+            "to instruct the model to emit JSON."
+        )
+
+
+def normalise_json_mode_output(
+    text: str,
+    response_format: Optional[OpenAIResponseFormat],
+) -> str:
+    """
+    Normalises the output text to ensure it is a valid JSON object string.
+
+    Args:
+        text (str): The output text to normalise.
+        response_format (Optional[OpenAIResponseFormat]): The response format to check against.
+
+    Returns:
+        str: A valid JSON object string.
+    """
+    if response_format is None or response_format.type != "json_object":
+        return text
+
+    sanitised = extract_json_string(text)
+    candidate = sanitised.strip() if sanitised else ""
+    if not candidate:
+        return "{}"
+    try:
+        parsed = json.loads(candidate)
+    except (ValueError, TypeError):
+        return json.dumps({"value": candidate})
+    if not isinstance(parsed, dict):
+        return json.dumps({"value": parsed})
+    return json.dumps(parsed)
 
 
 TYPE_ID_TO_NAME_PATCH = {

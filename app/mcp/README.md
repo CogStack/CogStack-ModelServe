@@ -1,6 +1,6 @@
 # CogStack ModelServe MCP Server
 
-Model Context Protocol (MCP) server for CogStack ModelServe, providing AI assistants with tools to interact with deployed NLP models and their training metrics.
+Model Context Protocol (MCP) server for CogStack ModelServe, providing AI assistants with tools, resources and prompts to interact with deployed NLP models and their training metrics.
 
 ## Quick Start
 
@@ -106,11 +106,27 @@ cms mcp run --transport sse
 
 | Tool | Description | Arguments |
 |------|-------------|-----------|
-| `get_model_info` | Get running model information | None |
 | `get_annotations` | Extract entities from text | `text: str` |
 | `redact_text` | Redact sensitive information | `text: str` |
 | `get_train_eval_info` | Get training/evaluation status | `train_eval_id: str` |
 | `get_train_eval_metrics` | Get training/evaluation metrics | `train_eval_id: str` |
+
+## Available Resources
+
+| Resource URI | Description | MIME Type |
+|--------------|-------------|-----------|
+| `model://card` | Get running model metadata, card, and vocabulary | `application/json` |
+
+## Available Prompts
+
+| Prompt | Description | Arguments |
+|--------|-------------|-----------|
+| `annotation` | Extract and analyse entities | `text: str` |
+| `redaction` | De-identify and redact PII from text | `text: str` |
+| `model_inspection` | Inspect running model metadata, ontology, and status | None |
+| `training_job_status` | Check training/evaluation job execution status | `train_eval_id: str` |
+| `training_job_metrics` | Analyse training/evaluation performance metrics | `train_eval_id: str` |
+
 
 ## Configuration
 

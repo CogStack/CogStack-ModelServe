@@ -14,7 +14,7 @@ from functools import partial
 from typing import Dict, TextIO, Any, Optional, List, final
 from evaluate.visualization import radar_plot
 from transformers import pipeline
-from medcat import __version__ as medcat_version
+from importlib.metadata import version
 from medcat.components.types import CoreComponentType
 from medcat.components.ner.trf.transformers_ner import TransformersNERComponent
 import json
@@ -33,6 +33,7 @@ from app.processors.metrics_collector import get_stats_from_trainer_export
 from app.exception import TrainingCancelledException
 
 logger = logging.getLogger("cms")
+medcat_version = version("medcat")
 
 
 @final

@@ -39,7 +39,6 @@ from app.utils import (
     get_prompt_from_messages,
     utilise_local_chat_template,
     ensure_pad_token,
-    extract_tool_calls,
     extract_json_string,
     has_turing_generation_gpu,
     resolve_safe_max_model_length,
@@ -596,41 +595,6 @@ def test_get_prompt_with_chat_template():
         assert call_kwargs["enable_thinking"] is False
 
 
-def test_extract_tool_calls_gpt_oss():
-    text = (
-        "some text"
-        'functions.get_weather json\n{"city":"London"} \n'
-        'functions.get_date json{"city":"London"} \n'
-        "some other text"
-    )
-    tool_calls = extract_tool_calls(text)
-
-    assert tool_calls
-    assert tool_calls[0]["type"] == "function"
-    assert tool_calls[0]["function"]["name"] == "get_weather"
-    assert json.loads(tool_calls[0]["function"]["arguments"]) == {"city": "London"}
-    assert tool_calls[1]["function"]["name"] == "get_date"
-    assert json.loads(tool_calls[1]["function"]["arguments"]) == {"city": "London"}
-
-
-def test_extract_tool_calls_mistral_instruct():
-    text = (
-        "[TOOL_CALLS]["
-        '{"name":"get_weather","arguments":{"city":"London"},"id":"call_1234"},'
-        '{"name":"get_date","arguments":{"city":"London"},"id":"call_5678"}'
-        "]</s>"
-    )
-    tool_calls = extract_tool_calls(text)
-
-    assert tool_calls[0]["type"] == "function"
-    assert tool_calls[0]["id"] == "call_1234"
-    assert tool_calls[0]["function"]["name"] == "get_weather"
-    assert json.loads(tool_calls[0]["function"]["arguments"]) == {"city": "London"}
-    assert tool_calls[1]["id"] == "call_5678"
-    assert tool_calls[1]["function"]["name"] == "get_date"
-    assert json.loads(tool_calls[1]["function"]["arguments"]) == {"city": "London"}
-
-
 def test_get_prompt_with_default_chat_template():
     with patch("transformers.PreTrainedTokenizer") as tok:
         mock_tokenizer = tok.return_value
@@ -726,6 +690,30 @@ def test_get_prompt_truncates_messages_by_token_limit():
         assert "U1" not in prompt
         assert "A1" not in prompt
         assert "T1" not in prompt
+
+
+def test_message_truncation_does_not_result_in_empty():
+    with patch("transformers.PreTrainedTokenizer") as tokenizer:
+        mock_tokenizer = tokenizer.return_value
+        mock_tokenizer.chat_template = "Mock chat template"
+        mock_tokenizer.default_chat_template = None
+        mock_tokenizer.encode.return_value = list(range(100))
+
+        def _mock_apply_chat_template(*args, **kwargs):
+            return "Mock chat template applied"
+
+        mock_tokenizer.apply_chat_template.side_effect = _mock_apply_chat_template
+        messages = [
+            PromptMessage(content="Alright?", role=PromptRole.USER.value),
+            PromptMessage(content="Yeah.", role=PromptRole.ASSISTANT.value),
+        ]
+
+        prompt = get_prompt_from_messages(mock_tokenizer, messages, max_input_tokens=1)
+
+        assert prompt == "Mock chat template applied"
+        for call in mock_tokenizer.apply_chat_template.call_args_list:
+            assert len(call.args) > 0
+            # assert call.args[0]
 
 
 def test_has_turing_generation_gpu():

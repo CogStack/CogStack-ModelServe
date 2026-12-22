@@ -9,7 +9,7 @@ import datasets
 import pandas as pd
 from contextlib import redirect_stdout
 from typing import TextIO, Dict, Optional, Set, List, Union, final, TYPE_CHECKING
-from medcat import __version__ as medcat_version
+from importlib.metadata import version
 from medcat.cat import CAT
 from medcat.stats.stats import get_stats
 from app.management.log_captor import LogCaptor
@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     from app.model_services.medcat_model import MedCATModel
 
 logger = logging.getLogger("cms")
+medcat_version = version("medcat")
 
 
 class _MedcatTrainerCommon(object):
