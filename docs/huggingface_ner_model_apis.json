@@ -425,7 +425,68 @@
                         "application/json": {
                             "schema": {
                                 "$ref": "#/components/schemas/OpenAIEmbeddingsRequest",
-                                "description": "Text(s) to be embedded"
+                                "description": "Text(s) or token IDs to be embedded"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {}
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/tokenize_texts": {
+            "post": {
+                "tags": [
+                    "Embeddings"
+                ],
+                "summary": "Tokenize Texts",
+                "description": "Tokenize text into token IDs",
+                "operationId": "tokenize_texts",
+                "parameters": [
+                    {
+                        "name": "tracking_id",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "description": "The tracking ID of the requested task",
+                            "title": "Tracking Id"
+                        },
+                        "description": "The tracking ID of the requested task"
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/TokenizeRequest",
+                                "description": "Text(s) to tokenize"
                             }
                         }
                     }
@@ -1918,10 +1979,25 @@
                                     "type": "string"
                                 },
                                 "type": "array"
+                            },
+                            {
+                                "items": {
+                                    "type": "integer"
+                                },
+                                "type": "array"
+                            },
+                            {
+                                "items": {
+                                    "items": {
+                                        "type": "integer"
+                                    },
+                                    "type": "array"
+                                },
+                                "type": "array"
                             }
                         ],
                         "title": "Input",
-                        "description": "The input text or list of texts to embed"
+                        "description": "The input text or list of texts or token IDs or list of token IDs to embed"
                     },
                     "model": {
                         "type": "string",
@@ -1978,6 +2054,42 @@
                     "public_key_pem"
                 ],
                 "title": "TextWithPublicKey"
+            },
+            "TokenizeRequest": {
+                "properties": {
+                    "text": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "items": {
+                                    "type": "string"
+                                },
+                                "type": "array"
+                            }
+                        ],
+                        "title": "Text",
+                        "description": "The text or list of texts to tokenize"
+                    },
+                    "add_special_tokens": {
+                        "type": "boolean",
+                        "title": "Add Special Tokens",
+                        "description": "Whether to include special tokens",
+                        "default": false
+                    },
+                    "padding": {
+                        "type": "boolean",
+                        "title": "Padding",
+                        "description": "Whether to include padding tokens",
+                        "default": false
+                    }
+                },
+                "type": "object",
+                "required": [
+                    "text"
+                ],
+                "title": "TokenizeRequest"
             },
             "ValidationError": {
                 "properties": {
