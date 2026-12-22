@@ -63,7 +63,7 @@ services:
         condition: "service_healthy"
 
   mlflow-ui:
-    image: cogstacksystems/cogstack-mlflow-ui:0.2.0
+    image: cogstacksystems/cogstack-mlflow-ui:0.3.0
     restart: always
     networks:
       - cogstack-model-serve_cms

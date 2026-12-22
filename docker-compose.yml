@@ -3,7 +3,7 @@ name: cms
 services:
 
   medcat-snomed:
-    image: cogstacksystems/cogstack-modelserve:0.2.0
+    image: cogstacksystems/cogstack-modelserve:0.3.0
     labels:
       - org.cogstack.model-serve=medcat_snomed
       - org.cogstack.model-name=SNOMED MedCAT model
@@ -51,7 +51,7 @@ services:
       start_period: 60s
 
   medcat-icd10:
-    image: cogstacksystems/cogstack-modelserve:0.2.0
+    image: cogstacksystems/cogstack-modelserve:0.3.0
     labels:
       - org.cogstack.model-serve=medcat_icd10
       - org.cogstack.model-name=ICD-10 MedCAT model
@@ -99,7 +99,7 @@ services:
       start_period: 60s
 
   medcat-opcs4:
-    image: cogstacksystems/cogstack-modelserve:0.2.0
+    image: cogstacksystems/cogstack-modelserve:0.3.0
     labels:
       - org.cogstack.model-serve=medcat_opcs4
       - org.cogstack.model-name=OPCS-4 MedCAT model
@@ -147,7 +147,7 @@ services:
       start_period: 60s
 
   medcat-deid:
-    image: cogstacksystems/cogstack-modelserve:0.2.0
+    image: cogstacksystems/cogstack-modelserve:0.3.0
     labels:
       - org.cogstack.model-serve=medcat_deid
       - org.cogstack.model-name=De-Identification MedCAT model
@@ -195,7 +195,7 @@ services:
       start_period: 60s
 
   medcat-umls:
-    image: cogstacksystems/cogstack-modelserve:0.2.0
+    image: cogstacksystems/cogstack-modelserve:0.3.0
     labels:
       - org.cogstack.model-serve=medcat_umls
       - org.cogstack.model-name=UMLS MedCAT model
@@ -243,7 +243,7 @@ services:
       start_period: 60s
 
   huggingface-ner:
-    image: cogstacksystems/cogstack-modelserve:0.2.0
+    image: cogstacksystems/cogstack-modelserve:0.3.0
     labels:
       - org.cogstack.model-serve=huggingface_ner
       - org.cogstack.model-name=HuggingFace NER model
@@ -291,7 +291,7 @@ services:
       start_period: 60s
 
   huggingface-llm:
-    image: cogstacksystems/cogstack-modelserve:0.2.0
+    image: cogstacksystems/cogstack-modelserve:0.3.0
     labels:
       - org.cogstack.model-serve=huggingface_llm
       - org.cogstack.model-name=HuggingFace LLM model

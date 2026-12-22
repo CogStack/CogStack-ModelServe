@@ -41,7 +41,7 @@ jobs:
             python-version: "3.11"
       - name: Install dependencies
         run: |
-          uv sync --locked --extra dev --extra docs --extra llm
+          uv sync --locked --extra dev --extra docs --extra llm --extra mcp
           uv run python -m ensurepip
       - name: Run unit tests
         run: |
