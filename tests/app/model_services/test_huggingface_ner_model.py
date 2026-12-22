@@ -1,6 +1,6 @@
 import os
 import tempfile
-from unittest.mock import Mock
+from unittest.mock import Mock, MagicMock, patch
 from tests.app.conftest import MODEL_PARENT_DIR
 from transformers import PreTrainedModel, PreTrainedTokenizerBase
 from app import __version__
@@ -145,3 +145,25 @@ def test_create_embeddings(huggingface_ner_model):
     assert len(embeddings) == 2
     assert all(isinstance(emb, list) for emb in embeddings)
     assert all(len(emb) > 0 for emb in embeddings)
+
+
+def test_load_model_with_trust_remote_code_option():
+    mock_model = MagicMock(spec=PreTrainedModel)
+    mock_model.config = MagicMock()
+    mock_model.config.max_position_embeddings = 512
+    mock_tokenizer = MagicMock(spec=PreTrainedTokenizerBase)
+    mock_tokenizer.pad_token_id = 2
+
+    with patch("app.model_services.huggingface_ner_model.unpack_model_data_package", return_value=True), \
+         patch("app.model_services.huggingface_ner_model.AutoModelForTokenClassification.from_pretrained", return_value=mock_model) as mock_model_loader, \
+         patch("app.model_services.huggingface_ner_model.AutoTokenizer.from_pretrained", return_value=mock_tokenizer) as mock_tokenizer_loader, \
+         patch("app.model_services.huggingface_ner_model.get_settings") as mock_get_settings:
+
+        mock_settings = MagicMock()
+        mock_settings.DEVICE = "cpu"
+        mock_get_settings.return_value = mock_settings
+
+        HuggingFaceNerModel.load_model("dummy_path", trust_remote_code=True)
+
+    assert mock_model_loader.call_args.kwargs["trust_remote_code"] is True
+    assert mock_tokenizer_loader.call_args.kwargs["trust_remote_code"] is True

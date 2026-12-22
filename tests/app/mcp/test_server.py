@@ -2,7 +2,7 @@ import os
 import app.mcp
 from unittest.mock import patch
 from starlette.applications import Starlette
-from app.mcp.server import create_server, COGSTACK_MODELSERVE_INSTRUCTIONS
+from app.mcp.server import create_server
 
 
 class TestMpcServer:

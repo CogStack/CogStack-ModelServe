@@ -64,3 +64,9 @@ scrape_configs:
       - source_labels: [ container_label_org_cogstack_model_serve ]
         regex: ^$
         action: drop
+
+  - job_name: "dcgm_exporter"
+    scrape_interval: 30s
+    static_configs:
+    - targets:
+      - "dcgm-exporter:9400"

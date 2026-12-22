@@ -195,12 +195,17 @@ class HuggingFaceNerUnsupervisedTrainer(UnsupervisedTrainer, _HuggingFaceNerTrai
             try:
                 logger.info("Loading a new model copy for training...")
                 copied_model_pack_path = self._make_model_file_copy(self._model_pack_path, run_id)
-                model, tokenizer = self._model_service.load_model(copied_model_pack_path)
+                trust_remote_code = getattr(self._model_service, "_trust_remote_code", False)
+                model, tokenizer = self._model_service.load_model(
+                    copied_model_pack_path, trust_remote_code=trust_remote_code
+                )
                 copied_model_directory = os.path.join(
                     os.path.dirname(copied_model_pack_path),
                     get_model_data_package_base_name(copied_model_pack_path),
                 )
-                mlm_model = self._get_mlm_model(model, copied_model_directory, self._config.DEVICE)
+                mlm_model = self._get_mlm_model(
+                    model, copied_model_directory, self._config.DEVICE, trust_remote_code
+                )
 
                 if non_default_device_is_available(self._config.DEVICE):
                     mlm_model.to(self._config.DEVICE)
@@ -378,6 +383,7 @@ class HuggingFaceNerUnsupervisedTrainer(UnsupervisedTrainer, _HuggingFaceNerTrai
                     self._model_service._model,
                     os.path.splitext(self._model_pack_path)[0],
                     self._config.DEVICE,
+                    getattr(self._model_service, "_trust_remote_code", False),
                 )
 
                 if non_default_device_is_available(self._config.DEVICE):
@@ -526,14 +532,24 @@ class HuggingFaceNerUnsupervisedTrainer(UnsupervisedTrainer, _HuggingFaceNerTrai
 
 
     @staticmethod
-    def _get_mlm_model(model: PreTrainedModel, copied_model_directory: str, device: str) -> PreTrainedModel:
+    def _get_mlm_model(
+        model: PreTrainedModel,
+        copied_model_directory: str,
+        device: str,
+        trust_remote_code: bool = False,
+    ) -> PreTrainedModel:
         if device.lower() == Device.DEFAULT.value:
             mlm_model = AutoModelForMaskedLM.from_pretrained(
-                copied_model_directory, device_map="auto", low_cpu_mem_usage=True
+                copied_model_directory,
+                device_map="auto",
+                low_cpu_mem_usage=True,
+                trust_remote_code=trust_remote_code,
             )
         else:
             mlm_model = AutoModelForMaskedLM.from_pretrained(
-                copied_model_directory, low_cpu_mem_usage=True
+                copied_model_directory,
+                low_cpu_mem_usage=True,
+                trust_remote_code=trust_remote_code,
             )
         ensure_tensor_contiguity(mlm_model)
         backbone_found = False
@@ -674,7 +690,10 @@ class HuggingFaceNerSupervisedTrainer(SupervisedTrainer, _HuggingFaceNerTrainerC
             try:
                 logger.info("Loading a new model copy for training...")
                 copied_model_pack_path = self._make_model_file_copy(self._model_pack_path, run_id)
-                model, tokenizer = self._model_service.load_model(copied_model_pack_path)
+                model, tokenizer = self._model_service.load_model(
+                    copied_model_pack_path,
+                    trust_remote_code=getattr(self._model_service, "_trust_remote_code", False),
+                )
                 copied_model_directory = os.path.join(
                     os.path.dirname(copied_model_pack_path),
                     get_model_data_package_base_name(copied_model_pack_path),

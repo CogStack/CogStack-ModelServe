@@ -5,9 +5,9 @@ import numpy as np
 import pandas as pd
 
 from multiprocessing import cpu_count
-from typing import Dict, List, Optional, TextIO, Tuple, Any, Set, Union
+from typing import Dict, List, Optional, TextIO, Tuple, Any, Set, Union, cast
 from medcat.cat import CAT
-from medcat.components.linking.embedding_linker import Linker
+from medcat.components.linking.context_based_linker import Linker
 from medcat.components.linking.vector_context_model import PerDocumentTokenCache
 from medcat.components.types import CoreComponentType
 from medcat.data.entities import Entities, OnlyCUIEntities
@@ -101,7 +101,7 @@ class MedCATModel(AbstractModelService):
         return model_service
 
     @staticmethod
-    def load_model(model_file_path: str, *args: Tuple, **kwargs: Dict[str, Any]) -> CAT:
+    def load_model(model_file_path: str, *args: Any, **kwargs: Any) -> CAT:
         """
         Loads a MedCAT model from a model package file.
 
@@ -381,17 +381,17 @@ class MedCATModel(AbstractModelService):
 
     def create_embeddings(
         self,
-        text: Union[str, List[str]],
+        text: Union[str, List[str], List[int], List[List[int]]],
         *args: Any,
         model_name: Optional[str] = None,
         max_length: Optional[int] = None,
         **kwargs: Any
     ) -> Union[List[float], List[List[float]]]:
         """
-        Creates embeddings for a given text or list of texts using MedCAT's embedding linker.
+        Creates embeddings for a given text or list of texts using MedCAT's embedding linker or context model.
 
         Args:
-            text (Union[str, List[str]]): The text(s) to be embedded.
+            text (Union[str, List[str], List[int], List[List[int]]]): The text(s) to be embedded. Token IDs (List[int] or List[List[int]]) are not supported.
             model_name (Optional[str]): The name of the embedding model to use.
             max_length (Optional[int]): Maximum sequence length for tokenization.
             *args (Any): Additional positional arguments.
@@ -399,21 +399,38 @@ class MedCATModel(AbstractModelService):
 
         Returns:
             Union[List[float], List[List[float]]]: The embedding vector(s) for the text(s).
+
+        Raises:
+            ManagedModelException: If token IDs are provided as input.
         """
 
+        if isinstance(text, list) and text and all(isinstance(t, int) for t in text):
+            raise ManagedModelException(
+                "Token IDs input (List[int]) is not supported for MedCAT models."
+            )
+        if isinstance(text, list) and text and all(
+            isinstance(t, list) and all(isinstance(i, int) for i in t) for t in text
+        ):
+            raise ManagedModelException(
+                "Token IDs input (List[List[int]]) is not supported for MedCAT models."
+            )
+
         assert self._model is not None, "Model is not initialised"
-        texts = [text] if isinstance(text, str) else text
+
+        return_single = isinstance(text, str)
+        texts: List[str] = cast(List[str], [text] if return_single else text)
         linker = self._model.pipe.get_component(CoreComponentType.linking)
 
-        if isinstance(linker, Linker):
-            embedding_model_name = getattr(linker.cnf_l, "embedding_model_name", None)
+        if isinstance(linker, Linker) and hasattr(linker, "_embed"):
+            embedding_model_name = getattr(getattr(linker, "cnf_l", None), "embedding_model_name", None)
             if embedding_model_name is None:
                 raise ManagedModelException("Embedding linker present but no embedding_model_name found in config.")
-            linker._load_transformers(embedding_model_name)
+            typed_linker = cast(Any, linker)
+            typed_linker._load_transformers(embedding_model_name)
             with torch.no_grad():
-                emb_tensor = linker._embed(texts, linker.device)
+                emb_tensor = typed_linker._embed(texts, typed_linker.device)
             embeddings = emb_tensor.cpu().numpy().tolist()
-            return embeddings[0] if isinstance(text, str) else embeddings
+            return embeddings[0] if return_single else embeddings
         else:
             all_embeddings = []
             ctx_model = getattr(linker, "context_model", None)
@@ -450,7 +467,23 @@ class MedCATModel(AbstractModelService):
                         combined = combined / norm
                     all_embeddings.append(combined.tolist())
 
-            return all_embeddings[0] if isinstance(text, str) else all_embeddings
+            return all_embeddings[0] if return_single else all_embeddings
+
+    def tokenize(self, text: Union[str, List[str]], add_special_tokens: bool = False, padding: bool = False, *args: Any, **kwargs: Any) -> List[List[Union[str, int]]]:
+        assert self._model is not None, "Model is not initialised"
+        tokenizer = self._model.pipe.tokenizer
+
+        if isinstance(text, str):
+            texts = [text]
+        else:
+            texts = text
+
+        result: List[List[Union[str, int]]] = []
+        for txt in texts:
+            doc = tokenizer(txt)
+            result.append([t.text for t in doc])  # type: ignore[attr-defined]
+
+        return result
 
     @staticmethod
     def _retrieve_meta_annotations(df: pd.DataFrame) -> pd.DataFrame:

@@ -75,8 +75,7 @@ jobs:
           context: .
           file: docker/Dockerfile
           build-args: |
-            IMAGE_TYPE=gpu
-            PIP_EXTRAS=llm
+            IMAGE_TYPE=cpu-only
           push: true
           tags: ${{ steps.cms_meta.outputs.tags }}
           labels: ${{ steps.cms_meta.outputs.labels }}

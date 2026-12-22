@@ -204,9 +204,8 @@ class AbstractModelService(ABC, Generic[T]):
 
         raise NotImplementedError
 
-    def create_embeddings(
-        self,
-        text: Union[str, List[str]],
+    def create_embeddings(self,
+        text: Union[str, List[str], List[int], List[List[int]]],
         *args: Any,
         **kwargs: Any
     ) -> Union[List[float], List[List[float]]]:
@@ -214,12 +213,39 @@ class AbstractModelService(ABC, Generic[T]):
         Creates embeddings for a given text or list of texts.
 
         Args:
-            text (Union[str, List[str]]): The text(s) to be embedded.
+            text (Union[str, List[str], List[int], List[List[int]]]): The text(s) or token IDs to be embedded.
             *args (Any): Additional positional arguments to be passed to this method.
             **kwargs (Any): Additional keyword arguments to be passed to this method.
 
         Returns:
             Union[List[float], List[List[float]]]: The embedding vector(s) for the text(s).
+
+        Raises:
+            NotImplementedError: If the method is not implemented by the subclass.
+        """
+
+        raise NotImplementedError
+
+    def tokenize(
+        self,
+        text: Union[str, List[str]],
+        add_special_tokens: bool = False,
+        padding: bool = False,
+        *args: Any,
+        **kwargs: Any,
+    ) -> List[List[Union[str, int]]]:
+        """
+        Tokenizes a given text or a list of texts into a list of tokens.
+
+        Args:
+            text (Union[str, List[str]]): The text or the list of texts to be tokenized.
+            add_special_tokens (bool): Whether to include special tokens.
+            padding (bool): Whether to include padding tokens.
+            *args (Any): Additional positional arguments to be passed to this method.
+            **kwargs (Any): Additional keyword arguments to be passed to this method.
+
+        Returns:
+            List[List[Union[str, int]]]: A list of token IDs or token strings derived from the text.
 
         Raises:
             NotImplementedError: If the method is not implemented by the subclass.

@@ -67,6 +67,7 @@ class HuggingFaceNerModel(AbstractModelService):
         self._ner_pipeline: Pipeline = None
         self._viterbi_decoder: Optional[ViterbiDecoder] = None
         self._whitelisted_tuis = set([tui.strip() for tui in config.TYPE_UNIQUE_ID_WHITELIST.split(",")])
+        self._trust_remote_code = False
         self.model_name = model_name or "HuggingFace NER model"
         torch.set_num_threads(1)
 
@@ -146,7 +147,12 @@ class HuggingFaceNerModel(AbstractModelService):
         return model_service
 
     @staticmethod
-    def load_model(model_file_path: str, *args: Tuple, **kwargs: Dict[str, Any]) -> Tuple[PreTrainedModel, PreTrainedTokenizerBase]:
+    def load_model(
+        model_file_path: str,
+        *args: Tuple,
+        trust_remote_code: bool = False,
+        **kwargs: Dict[str, Any],
+    ) -> Tuple[PreTrainedModel, PreTrainedTokenizerBase]:
         """
         Loads a pre-trained model and its tokenizer from a model package file.
 
@@ -167,17 +173,18 @@ class HuggingFaceNerModel(AbstractModelService):
             try:
                 if get_settings().DEVICE == Device.DEFAULT.value:
                     model = AutoModelForTokenClassification.from_pretrained(
-                        model_path, device_map="auto", low_cpu_mem_usage=True
+                        model_path, device_map="auto", low_cpu_mem_usage=True, trust_remote_code=trust_remote_code
                     )
                 else:
                     model = AutoModelForTokenClassification.from_pretrained(
-                        model_path, low_cpu_mem_usage=True
+                        model_path, low_cpu_mem_usage=True, trust_remote_code=trust_remote_code
                     )
                 ensure_tensor_contiguity(model)
                 tokenizer = AutoTokenizer.from_pretrained(
                     model_path,
                     model_max_length=max(resolve_safe_max_model_length(model.config) - 2, 1),
                     do_lower_case=False,
+                    trust_remote_code=trust_remote_code,
                 )
                 logger.info("Model package loaded from %s", os.path.normpath(model_file_path))
                 return model, tokenizer
@@ -187,7 +194,7 @@ class HuggingFaceNerModel(AbstractModelService):
         else:
             raise ConfigurationException(f"Model package archive format is not supported: {model_file_path}")
 
-    def init_model(self, *args: Any, **kwargs: Any) -> None:
+    def init_model(self, *args: Any, trust_remote_code: bool = False, **kwargs: Any) -> None:
         """Initialises the HuggingFace model, its tokenizer and a NER pipeline based on the configuration.
 
         Args:
@@ -203,7 +210,10 @@ class HuggingFaceNerModel(AbstractModelService):
         ]):
             logger.warning("Model service is already initialised and can be initialised only once")
         else:
-            self._model, self._tokenizer = self.load_model(self._model_pack_path)
+            self._trust_remote_code = trust_remote_code
+            self._model, self._tokenizer = self.load_model(
+                self._model_pack_path, trust_remote_code=trust_remote_code
+            )
             _pipeline = partial(
                 pipeline,
                 task="ner",
@@ -368,7 +378,7 @@ class HuggingFaceNerModel(AbstractModelService):
 
     def create_embeddings(
         self,
-        text: Union[str, List[str]],
+        text: Union[str, List[str], List[int], List[List[int]]],
         *args: Any,
         **kwargs: Any
     ) -> Union[List[float], List[List[float]]]:
@@ -376,7 +386,7 @@ class HuggingFaceNerModel(AbstractModelService):
         Creates embeddings for a given text or list of texts using the model's hidden states.
 
         Args:
-            text (Union[str, List[str]]): The text(s) to be embedded.
+            text (Union[str, List[str], List[int], List[List[int]]]): The text(s) or token IDs or a list of token IDs to be embedded.
             *args (Any): Additional positional arguments to be passed to this method.
             **kwargs (Any): Additional keyword arguments to be passed to this method.
 
@@ -389,20 +399,31 @@ class HuggingFaceNerModel(AbstractModelService):
 
         self.model.eval()
 
-        texts = [text] if isinstance(text, str) else text
-        all_embeddings = []
+        return_single = False
+        if isinstance(text, str):
+            texts = [text]
+            return_single = True
+        elif isinstance(text, list) and all(isinstance(t, int) for t in text):
+            texts = [text]  # type: ignore
+            return_single = True
+        else:
+            texts = text    # type: ignore
 
+        all_embeddings = []
         max_len = self.model.config.max_position_embeddings
 
         for txt in texts:
-            encoded = self.tokenizer(
-                txt,
-                add_special_tokens=True,
-                truncation=False,
-                return_attention_mask=True,
-            )
+            if all(isinstance(t, int) for t in txt):
+                input_ids = txt
+            else:
+                encoded = self.tokenizer(
+                    txt,
+                    add_special_tokens=True,
+                    truncation=False,
+                    return_attention_mask=True,
+                )
+                input_ids = encoded["input_ids"]
 
-            input_ids = encoded["input_ids"]
             chunk_embeddings = []
             window_size = max_len - 2
             stride = window_size
@@ -441,7 +462,12 @@ class HuggingFaceNerModel(AbstractModelService):
             final_embedding = torch.nn.functional.normalize(final_embedding, p=2, dim=1)
             all_embeddings.append(final_embedding.cpu().numpy()[0].tolist())
 
-        return all_embeddings[0] if isinstance(text, str) else all_embeddings
+        return all_embeddings[0] if return_single else all_embeddings
+
+    def tokenize(self, text: Union[str, List[str]], add_special_tokens: bool = False, padding: bool = False, *args: Any, **kwargs: Any) -> List[List[Union[str, int]]]:
+        if isinstance(text, str):
+            return [self.tokenizer(text, add_special_tokens=add_special_tokens, padding=padding, *args, **kwargs).input_ids]
+        return self.tokenizer(text, add_special_tokens=add_special_tokens, padding=padding, *args, **kwargs).input_ids
 
     def train_supervised(
         self,

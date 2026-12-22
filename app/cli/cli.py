@@ -75,6 +75,7 @@ def serve_model(
     llm_engine_args: Optional[str] = typer.Option(None, help="The arguments to pass to the LLM engine"),
     load_in_4bit: Optional[bool] = typer.Option(False, help="Load the model in 4-bit precision, used by 'huggingface_llm' models"),
     load_in_8bit: Optional[bool] = typer.Option(False, help="Load the model in 8-bit precision, used by 'huggingface_llm' models"),
+    trust_remote_code: bool = typer.Option(False, help="Whether to trust and use the remote script, used by 'huggingface_ner' and 'huggingface_llm' models"),
     with_sdpa: Optional[bool] = typer.Option(False, help="Attempt to use SPDA attention for 'huggingface_llm' model loading"),
     assistant_model_path: Optional[str] = typer.Option("", help="The assistant model package for speculative decoding"),
     chat_template: Optional[str] = typer.Option("", help="Override the chat template used for prompt formatting"),
@@ -154,7 +155,11 @@ def serve_model(
         if model_path:
             model_service = model_service_dep()
             model_service.model_name = model_name
-            model_service.init_model(load_in_4bit=load_in_4bit, load_in_8bit=load_in_8bit)
+            model_service.init_model(
+                load_in_4bit=load_in_4bit,
+                load_in_8bit=load_in_8bit,
+                trust_remote_code=trust_remote_code,
+            )
             cms_globals.model_manager_dep = ModelManagerDep(model_service)
         elif mlflow_model_uri:
             model_service = ModelManager.retrieve_model_service_from_uri(mlflow_model_uri, config, dst_model_path)
@@ -217,6 +222,7 @@ def train_model(
     device: Device = typer.Option(Device.DEFAULT.value, help="The device to train the model on"),
     load_in_4bit: Optional[bool] = typer.Option(False, help="Load the model in 4-bit precision, used by 'huggingface_llm' models"),
     load_in_8bit: Optional[bool] = typer.Option(False, help="Load the model in 8-bit precision, used by 'huggingface_llm' models"),
+    trust_remote_code: bool = typer.Option(False, help="Whether to trust and use the remote script, used by 'huggingface_ner' and 'huggingface_llm' models"),
     debug: Optional[bool] = typer.Option(None, help="Run in the debug mode"),
 ) -> None:
     """
@@ -259,7 +265,11 @@ def train_model(
             pass
         model_service = model_service_dep()
         model_service.model_name = model_name if model_name is not None else "CMS model"
-        model_service.init_model(load_in_4bit=load_in_4bit, load_in_8bit=load_in_8bit)
+        model_service.init_model(
+            load_in_4bit=load_in_4bit,
+            load_in_8bit=load_in_8bit,
+            trust_remote_code=trust_remote_code,
+        )
     elif mlflow_model_uri:
         model_service = ModelManager.retrieve_model_service_from_uri(mlflow_model_uri, config, dst_model_path)
         model_service.model_name = model_name if model_name is not None else "CMS model"
@@ -498,6 +508,7 @@ def package_model(
     remove_cached: bool = typer.Option(False, help="Whether to remove the downloaded cache after the model package is saved"),
     load_in_4bit: bool = typer.Option(False, help="Whether to quantise the model in 4-bit precision"),
     load_in_8bit: bool = typer.Option(False, help="Whether to quantise the model in 8-bit precision"),
+    trust_remote_code: bool = typer.Option(False, help="Whether to trust and use the remote script, used by 'huggingface_ner' and 'huggingface_llm' models"),
 ) -> None:
     """
     Packages and saves a Hugging Face model into a specified archive format.
@@ -548,6 +559,7 @@ def package_model(
                         output_model_path=None,
                         load_in_4bit=load_in_4bit,
                         load_in_8bit=load_in_8bit,
+                        trust_remote_code=trust_remote_code,
                     )
                 _make_archive_file(model_package_archive, archive_format.value, download_path)
         finally:

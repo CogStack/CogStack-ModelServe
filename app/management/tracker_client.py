@@ -459,6 +459,7 @@ class TrackerClient(object):
                 for step, metric in enumerate(model_metrics):
                     TrackerClient.send_model_stats(metric, step)
             tags = {
+                **(model_tags or {}),
                 MLFLOW_SOURCE_NAME: socket.gethostname(),
                 "mlflow.runName": run_name,
                 "training.mlflow.run_id": active_run.info.run_id,
@@ -466,8 +467,6 @@ class TrackerClient(object):
                 "training.base_model.origin": model_path,
                 "training.is.tracked": "False",
             }
-            if model_tags is not None:
-                tags = {**tags, **model_tags}
             mlflow.set_tags(tags)
             model_name = model_name.replace(" ", "_")
             TrackerClient.log_model(model_name, model_path, model_manager, model_name)

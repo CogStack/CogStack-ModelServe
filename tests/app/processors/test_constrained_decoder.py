@@ -36,6 +36,26 @@ def test_get_parser_lm_format_enforcer_invalid_schema_raises():
             ConstrainedDecoder.get_parser({"type": "object"})
 
 
+def test_get_regex_parser_lm_format_enforcer():
+    regex = r"\w+@\w+\.com\n"
+    regex_parser = MagicMock(return_value=_FakeLmfeRegexParser(regex))
+
+    with patch("app.processors.constrained_decoder.RegexParser", regex_parser):
+        result = ConstrainedDecoder.get_regex_parser(regex)
+
+    regex_parser.assert_called_once_with(regex)
+    assert result.regex == regex
+
+
+def test_get_regex_parser_lm_format_enforcer_invalid_regex_raises():
+    def _raise(regex):
+        raise ValueError("bad regex")
+
+    with patch("app.processors.constrained_decoder.RegexParser", _raise):
+        with pytest.raises(ClientException):
+            ConstrainedDecoder.get_regex_parser("[")
+
+
 def test_get_parser_xgrammar():
     schema = {"type": "object", "properties": {"answer": {"type": "number"}}}
     compiled = SimpleNamespace(serialize_json=lambda: "{}")
@@ -52,6 +72,23 @@ def test_get_parser_xgrammar():
     assert result is compiled
     fake_xgr.TokenizerInfo.from_huggingface.assert_called_once()
     compiler.compile_json_schema.assert_called_once_with(json.dumps(schema))
+
+
+def test_get_regex_parser_xgrammar():
+    regex = r"\w+@\w+\.com\n"
+    compiled = SimpleNamespace(serialize_json=lambda: "{}")
+    compiler = SimpleNamespace(compile_regex=MagicMock(return_value=compiled))
+    tokenizer_info = SimpleNamespace(vocab_size=2)
+    fake_xgr = SimpleNamespace(
+        TokenizerInfo=SimpleNamespace(from_huggingface=MagicMock(return_value=tokenizer_info)),
+        GrammarCompiler=MagicMock(return_value=compiler),
+    )
+    with patch("app.processors.constrained_decoder.xgr", fake_xgr):
+        result = ConstrainedDecoder.get_regex_parser(
+            regex, model_service=_fake_model_service(), backend=LLMDecodingBackend.XGRAMMAR.value
+        )
+    assert result is compiled
+    compiler.compile_regex.assert_called_once_with(regex)
 
 
 def test_get_parser_xgrammar_invalid_schema_raises():
@@ -80,6 +117,18 @@ def test_get_parser_llguidance():
     fake_llm.grammar_from_json_schema.assert_called_once_with(json.dumps(schema))
 
 
+def test_get_regex_parser_llguidance():
+    regex = r"\w+@\w+\.com\n"
+    grammar = '{"grammar": "regex"}'
+    fake_llm = MagicMock(grammar_from_regex=MagicMock(return_value=grammar))
+    with patch("app.processors.constrained_decoder.LLMatcher", fake_llm):
+        result = ConstrainedDecoder.get_regex_parser(
+            regex, model_service=_fake_model_service(), backend=LLMDecodingBackend.LLGUIDANCE.value
+        )
+    assert result == grammar
+    fake_llm.grammar_from_regex.assert_called_once_with(regex)
+
+
 def test_get_parser_llguidance_invalid_schema_raises():
     fake_llm = MagicMock(grammar_from_json_schema=MagicMock(side_effect=ValueError("bad")))
     with patch("app.processors.constrained_decoder.LLMatcher", fake_llm):
@@ -94,6 +143,13 @@ def test_get_schema_hash_lm_format_enforcer():
     parser = _FakeLmfeParser({})
     schema_dict = parser.context.model_class.model_dump(mode="json")
     expected = hashlib.sha256(json.dumps(schema_dict).encode("utf-8")).hexdigest()
+    assert decoder.get_schema_hash(parser) == expected
+
+
+def test_get_schema_hash_lm_format_enforcer_regex():
+    decoder = _make_lmfe_decoder()
+    parser = _FakeLmfeRegexParser(r"\w+@\w+\.com\n")
+    expected = hashlib.sha256(parser.regex.encode("utf-8")).hexdigest()
     assert decoder.get_schema_hash(parser) == expected
 
 
@@ -115,6 +171,46 @@ def test_get_schema_hash_unknown_backend():
     decoder = _make_lmfe_decoder()
     decoder.backend = "unknown"
     assert decoder.get_schema_hash(MagicMock()) is None
+
+
+def test_get_regex_parser_from_choices_lm_format_enforcer():
+    parser = _FakeLmfeRegexParser(r"(?:positive|negative)")
+    regex_parser = MagicMock(return_value=parser)
+    with patch("app.processors.constrained_decoder.RegexParser", regex_parser):
+        result = ConstrainedDecoder.get_regex_parser_from_choices(
+            ["positive", "negative"], backend=LLMDecodingBackend.LM_FORMAT_ENFORCER.value
+        )
+    assert result.regex == r"(?:positive|negative)"
+    regex_parser.assert_called_once_with(r"(?:positive|negative)")
+
+
+def test_get_regex_parser_from_choices_xgrammar():
+    compiled = SimpleNamespace(serialize_json=lambda: "{}")
+    compiler = SimpleNamespace(compile_regex=MagicMock(return_value=compiled))
+    tokenizer_info = SimpleNamespace(vocab_size=2)
+    fake_xgr = SimpleNamespace(
+        TokenizerInfo=SimpleNamespace(from_huggingface=MagicMock(return_value=tokenizer_info)),
+        GrammarCompiler=MagicMock(return_value=compiler),
+    )
+    with patch("app.processors.constrained_decoder.xgr", fake_xgr):
+        result = ConstrainedDecoder.get_regex_parser_from_choices(
+            ["positive", "negative"],
+            model_service=_fake_model_service(),
+            backend=LLMDecodingBackend.XGRAMMAR.value,
+        )
+    assert result is compiled
+    compiler.compile_regex.assert_called_once_with(r"(?:positive|negative)")
+
+
+def test_get_regex_parser_from_choices_llguidance():
+    grammar = '{"grammar": "regex"}'
+    fake_llm = MagicMock(grammar_from_regex=MagicMock(return_value=grammar))
+    with patch("app.processors.constrained_decoder.LLMatcher", fake_llm):
+        result = ConstrainedDecoder.get_regex_parser_from_choices(
+            ["positive", "negative"], backend=LLMDecodingBackend.LLGUIDANCE.value
+        )
+    assert result == grammar
+    fake_llm.grammar_from_regex.assert_called_once_with(r"(?:positive|negative)")
 
 
 def test_apply_grammar_constraint_lmfe_sets_prefix_fn():
@@ -233,6 +329,11 @@ class _FakeLmfeParser:
     def __init__(self, schema):
         self.schema = schema
         self.context = SimpleNamespace(model_class=_Person(name="a", age=1))
+
+
+class _FakeLmfeRegexParser:
+    def __init__(self, regex):
+        self.regex = regex
 
 
 def _make_lmfe_decoder():

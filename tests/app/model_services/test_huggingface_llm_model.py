@@ -3,7 +3,7 @@ import pytest
 import torch
 from concurrent.futures import Future
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, patch, call
 from tests.app.conftest import MODEL_PARENT_DIR
 from transformers import PreTrainedModel, PreTrainedTokenizerBase
 from app import __version__
@@ -128,17 +128,18 @@ def test_generate(huggingface_llm_model, ensure_full_sentences, expected_output)
     assert call_kwargs["do_sample"] is True
     assert call_kwargs["temperature"] == 0.5
     assert call_kwargs["top_p"] == 0.8
-    assert call_kwargs["repetition_penalty"] == 1.2
-    assert call_kwargs["no_repeat_ngram_size"] == 3
+    assert call_kwargs["repetition_penalty"] == 1.0
+    assert call_kwargs["no_repeat_ngram_size"] == 0
     assert call_kwargs["pad_token_id"] == 2
     assert call_kwargs["assistant_model"] == huggingface_llm_model._assistant_model
     assert call_kwargs["assistant_confidence_threshold"] == 0.4
     assert call_kwargs["num_assistant_tokens"] == 5
     assert "stopping_criteria" in call_kwargs
-    huggingface_llm_model.tokenizer.decode.assert_called_once_with(
-        outputs[0][2:],
-        skip_special_tokens=True,
-    )
+    assert huggingface_llm_model.tokenizer.decode.call_count == 2
+    assert huggingface_llm_model.tokenizer.decode.call_args_list == [
+        call(outputs[0][2:], skip_special_tokens=True),
+        call(outputs[0][2:], skip_special_tokens=False),
+    ]
     mock_send_metrics.assert_called_once()
     metric_kwargs = mock_send_metrics.call_args.kwargs
     assert metric_kwargs["prompt_token_num"] == 2
@@ -159,7 +160,7 @@ def test_generate_with_structured_output(huggingface_llm_model):
     )
     huggingface_llm_model.model = model
     captured = {}
-    json_schema_parser = MagicMock()
+    constraint_parser = MagicMock()
     with patch("app.processors.constrained_decoder.ConstrainedDecoder.get_schema_hash", return_value="schema_hash"):
         prefix_fn = MagicMock()
 
@@ -182,11 +183,11 @@ def test_generate_with_structured_output(huggingface_llm_model):
             prompt="This is a test prompt",
             min_tokens=1,
             max_tokens=2,
-            json_schema_parser=json_schema_parser,
+            constraint_parser=constraint_parser,
         )
 
     assert result.text == "Yeah."
-    assert captured["json_schema_parser"] == json_schema_parser
+    assert captured["constraint_parser"] == constraint_parser
     assert captured["batch_key"][-2] == "schema_hash"
     assert model.generate.call_args.kwargs["prefix_allowed_tokens_fn"] == prefix_fn
 
@@ -378,7 +379,7 @@ async def test_generate_async_with_xgrammar(huggingface_llm_model):
         results = []
         async for chunk in huggingface_llm_model.generate_async(
             prompt="Alright?",
-            json_schema_parser=_FakeCompiledGrammar(),
+            constraint_parser=_FakeCompiledGrammar(),
         ):
             if isinstance(chunk, str):
                 results.append(chunk)
@@ -429,7 +430,7 @@ async def test_generate_async_with_llguidance(huggingface_llm_model):
         results = []
         async for chunk in huggingface_llm_model.generate_async(
             prompt="Alright?",
-            json_schema_parser='{"answer": 28}',
+            constraint_parser='{"answer": 28}',
         ):
             if isinstance(chunk, str):
                 results.append(chunk)
@@ -518,6 +519,47 @@ def test_create_embeddings_single_text(mock_tensor, mock_cat, mock_mean, mock_no
 @patch("torch.mean")
 @patch("torch.cat")
 @patch("torch.tensor")
+def test_create_embeddings_token_ids(mock_tensor, mock_cat, mock_mean, mock_normalise, huggingface_llm_model):
+    def tensor_side_effect(*args, **kwargs):
+        result = MagicMock()
+        result.to.return_value = result
+        return result
+
+    huggingface_llm_model.init_model()
+    huggingface_llm_model.model = MagicMock()
+    huggingface_llm_model.model.config.max_position_embeddings = 10
+    huggingface_llm_model.tokenizer = MagicMock()
+    mock_outputs = MagicMock()
+    mock_hidden_state = MagicMock()
+    mock_outputs.hidden_states = [None, None, mock_hidden_state]
+    huggingface_llm_model.model.return_value = mock_outputs
+    mock_chunk_embedding = MagicMock()
+    mock_final_embedding = MagicMock()
+    mock_normalised = MagicMock()
+    mock_concatenated = MagicMock()
+    mock_cat.return_value = mock_concatenated
+    mock_mean.return_value = mock_final_embedding
+    mock_normalise.return_value = mock_normalised
+    mock_normalised.float.return_value.cpu.return_value.numpy.return_value.tolist.return_value = [[0.1, 0.2, 0.3]]
+    mock_tensor.side_effect = tensor_side_effect
+    mock_masked = MagicMock()
+    mock_summed = MagicMock()
+    mock_hidden_state.__mul__.return_value = mock_masked
+    mock_masked.sum.return_value = mock_summed
+    mock_summed.__truediv__.return_value = mock_chunk_embedding
+
+    result = huggingface_llm_model.create_embeddings(list(range(25)))
+
+    assert huggingface_llm_model.model.call_count >= 3
+    mock_cat.assert_called_once()
+    mock_mean.assert_called_once()
+    assert result == [0.1, 0.2, 0.3]
+
+
+@patch("torch.nn.functional.normalize")
+@patch("torch.mean")
+@patch("torch.cat")
+@patch("torch.tensor")
 def test_create_embeddings_list_text(mock_tensor, mock_cat, mock_mean, mock_normalise, huggingface_llm_model):
     def tokenizer_side_effect(text, **kwargs):
         if isinstance(text, list):
@@ -571,6 +613,46 @@ def test_create_embeddings_list_text(mock_tensor, mock_cat, mock_mean, mock_norm
     assert result == [[0.1, 0.2, 0.3], [0.1, 0.2, 0.3]]
 
 
+@patch("torch.nn.functional.normalize")
+@patch("torch.mean")
+@patch("torch.cat")
+@patch("torch.tensor")
+def test_create_embeddings_list_token_ids(mock_tensor, mock_cat, mock_mean, mock_normalise, huggingface_llm_model):
+    def tensor_side_effect(*args, **kwargs):
+        result = MagicMock()
+        result.to.return_value = result
+        return result
+
+    huggingface_llm_model.init_model()
+    huggingface_llm_model.model = MagicMock()
+    huggingface_llm_model.model.config.max_position_embeddings = 6
+    mock_outputs = MagicMock()
+    mock_hidden_state = MagicMock()
+    mock_outputs.hidden_states = [None, None, mock_hidden_state]
+    huggingface_llm_model.model.return_value = mock_outputs
+    mock_chunk_embedding = MagicMock()
+    mock_final_embedding = MagicMock()
+    mock_normalised = MagicMock()
+    mock_concatenated = MagicMock()
+    mock_cat.return_value = mock_concatenated
+    mock_mean.return_value = mock_final_embedding
+    mock_normalise.return_value = mock_normalised
+    mock_normalised.float.return_value.cpu.return_value.numpy.return_value.tolist.return_value = [[0.1, 0.2, 0.3]]
+    mock_tensor.side_effect = tensor_side_effect
+    mock_masked = MagicMock()
+    mock_summed = MagicMock()
+    mock_hidden_state.__mul__.return_value = mock_masked
+    mock_masked.sum.return_value = mock_summed
+    mock_summed.__truediv__.return_value = mock_chunk_embedding
+
+    result = huggingface_llm_model.create_embeddings([list(range(10)), list(range(15))])
+
+    assert huggingface_llm_model.model.call_count >= 4
+    assert mock_cat.call_count == 2
+    assert mock_mean.call_count == 2
+    assert result == [[0.1, 0.2, 0.3], [0.1, 0.2, 0.3]]
+
+
 def test_load_model_quantization_check():
     mock_config = MagicMock()
     mock_config.to_dict.return_value = {"quantization_config": {}}
@@ -597,7 +679,6 @@ def test_load_model_quantization_check():
         mock_logger.info.assert_any_call("Model already quantised, loading by ignoring 'load_in_4bit' or 'load_in_8bit' flag")
         assert model == mock_model
         assert tokenizer == mock_tokenizer
-
     with patch("app.model_services.huggingface_llm_model.unpack_model_data_package", return_value=True), \
          patch("app.model_services.huggingface_llm_model.AutoConfig.from_pretrained", return_value=mock_config), \
          patch("app.model_services.huggingface_llm_model.AutoModelForCausalLM.from_pretrained", return_value=mock_model), \
@@ -654,6 +735,32 @@ def test_load_model_quantization_check():
         mock_logger.info.assert_called_once_with("Model package loaded from %s", "dummy_path")
         assert model == mock_model
         assert tokenizer == mock_tokenizer
+
+
+def test_load_model_with_trust_remote_code_option():
+    mock_config = MagicMock()
+    mock_config.to_dict.return_value = {}
+    mock_model = MagicMock(spec=PreTrainedModel)
+    mock_model.config = MagicMock()
+    mock_model.config.max_position_embeddings = 512
+    mock_tokenizer = MagicMock(spec=PreTrainedTokenizerBase)
+    mock_tokenizer.pad_token_id = 2
+
+    with patch("app.model_services.huggingface_llm_model.unpack_model_data_package", return_value=True), \
+         patch("app.model_services.huggingface_llm_model.AutoConfig.from_pretrained", return_value=mock_config) as mock_config_loader, \
+         patch("app.model_services.huggingface_llm_model.AutoModelForCausalLM.from_pretrained", return_value=mock_model) as mock_model_loader, \
+         patch("app.model_services.huggingface_llm_model.AutoTokenizer.from_pretrained", return_value=mock_tokenizer) as mock_tokenizer_loader, \
+         patch("app.model_services.huggingface_llm_model.get_settings") as mock_get_settings:
+
+        mock_settings = MagicMock()
+        mock_settings.DEVICE = "cpu"
+        mock_get_settings.return_value = mock_settings
+
+        HuggingFaceLlmModel.load_model("dummy_path", trust_remote_code=True)
+
+    assert mock_config_loader.call_args.kwargs["trust_remote_code"] is True
+    assert mock_model_loader.call_args.kwargs["trust_remote_code"] is True
+    assert mock_tokenizer_loader.call_args.kwargs["trust_remote_code"] is True
 
 
 class FakeAsyncTextIteratorStreamer:

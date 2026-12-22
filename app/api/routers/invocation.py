@@ -24,7 +24,10 @@ from app.domain import (
     TextWithAnnotations,
     TextWithPublicKey,
     TextStreamItem,
-    Tags, OpenAIEmbeddingsRequest, OpenAIEmbeddingsResponse,
+    Tags,
+    OpenAIEmbeddingsRequest,
+    OpenAIEmbeddingsResponse,
+    TokenizeRequest,
 )
 from app.model_services.base import AbstractModelService
 from app.utils import get_settings, load_pydantic_object_from_dict
@@ -46,6 +49,7 @@ PATH_PROCESS_BULK_FILE = "/process_bulk_file"
 PATH_REDACT = "/redact"
 PATH_REDACT_WITH_ENCRYPTION = "/redact_with_encryption"
 PATH_EMBEDDINGS = "/embeddings"
+PATH_TOKENIZE_TEXTS = "/tokenize_texts"
 
 router = APIRouter()
 config = get_settings()
@@ -368,22 +372,22 @@ def get_redacted_text_with_encryption(
 def get_text_embeddings(
     request: Request,
     request_data: Annotated[OpenAIEmbeddingsRequest, Body(
-        description="Text(s) to be embedded", media_type="application/json"
+        description="Text(s) or token IDs to be embedded", media_type="application/json"
     )],
     tracking_id: Union[str, None] = Depends(validate_tracking_id),
     model_service: AbstractModelService = Depends(cms_globals.model_service_dep)
 ) -> JSONResponse:
     """
-    Embeds text or a list of texts.
+    Embeds text or a list of texts or token IDs or a list of token IDs.
 
     Args:
         request (Request): The request object.
-        request_data (OpenAIEmbeddingsRequest): The request data containing model and input text(s).
+        request_data (OpenAIEmbeddingsRequest): The request data containing model and input text(s) or token IDs.
         tracking_id (Union[str, None]): An optional tracking ID of the requested task.
         model_service (AbstractModelService): The model service dependency.
 
     Returns:
-        JSONResponse: A response containing the embeddings of the text(s).
+        JSONResponse: A response containing the embeddings of the text(s) or token IDs.
     """
     tracking_id = tracking_id or str(uuid.uuid4())
 
@@ -393,7 +397,7 @@ def get_text_embeddings(
                 "message": "Model does not support embeddings",
                 "type": "invalid_request_error",
                 "param": "model",
-                "code": "model_not_supported",
+                "code": "operation_not_supported",
             }
         }
         return JSONResponse(
@@ -407,8 +411,10 @@ def get_text_embeddings(
 
     if isinstance(input_text, str):
         input_texts = [input_text]
+    elif isinstance(input_text, list) and input_text and all(isinstance(t, int) for t in input_text):
+        input_texts = [input_text]  # type: ignore
     else:
-        input_texts = input_text
+        input_texts = input_text    # type: ignore
 
     try:
         embeddings_data = []
@@ -443,6 +449,73 @@ def get_text_embeddings(
             headers={"x-cms-tracking-id": tracking_id},
         )
 
+
+@router.post(
+    PATH_TOKENIZE_TEXTS,
+    tags=[Tags.Embeddings.name],
+    dependencies=[Depends(cms_globals.props.current_active_user)],
+    description="Tokenize text into token IDs",
+)
+def tokenize_texts(
+    request: Request,
+    request_data: Annotated[TokenizeRequest, Body(description="Text(s) to tokenize", media_type="application/json")],
+    tracking_id: Union[str, None] = Depends(validate_tracking_id),
+    model_service: AbstractModelService = Depends(cms_globals.model_service_dep),
+) -> JSONResponse:
+    """
+    Tokenizes text(s) into token IDs.
+
+    Args:
+        request (Request): The request object.
+        request_data (TokenizeRequest): The request data containing text to tokenize.
+        tracking_id (Union[str, None]): An optional tracking ID of the requested task.
+        model_service (AbstractModelService): The model service dependency.
+
+    Returns:
+        JSONResponse: A response containing the token IDs.
+    """
+
+    tracking_id = tracking_id or str(uuid.uuid4())
+
+    if not hasattr(model_service, "tokenize"):
+        error_response = {
+            "error": {
+                "message": "Model does not support tokenization",
+                "type": "invalid_request_error",
+                "param": "model",
+                "code": "operation_not_supported",
+            }
+        }
+        return JSONResponse(
+            content=error_response,
+            status_code=HTTP_500_INTERNAL_SERVER_ERROR,
+            headers={"x-cms-tracking-id": tracking_id},
+        )
+
+    try:
+        tokens = model_service.tokenize(
+            request_data.text,
+            add_special_tokens=request_data.add_special_tokens,
+            padding=request_data.padding,
+        )
+        return JSONResponse(
+            content={"tokens": tokens},
+            headers={"x-cms-tracking-id": tracking_id},
+        )
+    except Exception as e:
+        logger.error("Failed to tokenize text", exc_info=e)
+        error_response = {
+            "error": {
+                "message": f"Failed to tokenize text: {str(e)}",
+                "type": "server_error",
+                "code": "internal_error",
+            }
+        }
+        return JSONResponse(
+            content=error_response,
+            status_code=HTTP_500_INTERNAL_SERVER_ERROR,
+            headers={"x-cms-tracking-id": tracking_id},
+        )
 
 
 def _send_annotation_num_metric(annotation_num: int, handler: str) -> None:

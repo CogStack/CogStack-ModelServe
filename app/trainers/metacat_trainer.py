@@ -5,7 +5,7 @@ import shutil
 import gc
 import pandas as pd
 from typing import Dict, TextIO, Optional, List
-from medcat import __version__ as medcat_version
+from importlib.metadata import version
 from medcat.components.addons.meta_cat.meta_cat import MetaCAT, MetaCATAddon
 from app.domain import TrainerBackend
 from app.trainers.medcat_trainer import MedcatSupervisedTrainer
@@ -13,6 +13,7 @@ from app.exception import TrainingFailedException, TrainingCancelledException
 from app.utils import non_default_device_is_available, get_model_data_package_extension, dump_pydantic_object_to_dict
 
 logger = logging.getLogger("cms")
+medcat_version = version("medcat")
 
 
 class MetacatTrainer(MedcatSupervisedTrainer):

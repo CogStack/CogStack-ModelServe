@@ -13,7 +13,7 @@ from app.model_services.medcat_model import MedCATModel
 from app.trainers.medcat_deid_trainer import MedcatDeIdentificationSupervisedTrainer
 from app.domain import ModelCard, ModelType, Annotation
 from app.utils import non_default_device_is_available, get_hf_pipeline_device_id, load_pydantic_object_from_dict
-from app.exception import ConfigurationException
+from app.exception import ConfigurationException, ManagedModelException
 
 logger = logging.getLogger("cms")
 
@@ -190,7 +190,7 @@ class MedCATModelDeIdentification(MedCATModel):
 
     def create_embeddings(
         self,
-        text: Union[str, List[str]],
+        text: Union[str, List[str], List[int], List[List[int]]],
         *args: Any,
         **kwargs: Any
     ) -> Union[List[float], List[List[float]]]:
@@ -198,7 +198,8 @@ class MedCATModelDeIdentification(MedCATModel):
         Creates embeddings for a given text or list of texts using the model's hidden states.
 
         Args:
-            text (Union[str, List[str]]): The text(s) to be embedded.
+            text (Union[str, List[str]): The text(s) to be embedded. Token IDs
+                (List[int] or List[List[int]]) are not supported.
             *args (Any): Additional positional arguments to be passed to this method.
             **kwargs (Any): Additional keyword arguments to be passed to this method.
 
@@ -206,8 +207,19 @@ class MedCATModelDeIdentification(MedCATModel):
             List[float], List[List[float]]: The embedding vector(s) for the text(s).
 
         Raises:
-            NotImplementedError: If the model doesn't support embeddings.
+            ManagedModelException: If token IDs are provided as input.
         """
+
+        if isinstance(text, list) and text and all(isinstance(t, int) for t in text):
+            raise ManagedModelException(
+                "Token IDs input (List[int]) is not supported for MedCAT models."
+            )
+        if isinstance(text, list) and text and all(
+            isinstance(t, list) and all(isinstance(i, int) for i in t) for t in text
+        ):
+            raise ManagedModelException(
+                "Token IDs input (List[List[int]]) is not supported for MedCAT models."
+            )
 
         assert self.model is not None, "Model is not initialised"
         ner = self.model.pipe.get_component(CoreComponentType.ner)._component  # type: ignore

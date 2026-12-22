@@ -56,7 +56,7 @@ def async_to_sync(func):
 def ensure_app_config(debug_mode=False):
     os.environ["CMS_CI"] = "true"
     os.environ["DEBUG"] = "true" if debug_mode else "false"
-    os.environ["MLFLOW_TRACKING_URI"] = tempfile.TemporaryDirectory().name
+    os.environ["MLFLOW_TRACKING_URI"] = "/tmp/mlruns"
     os.environ["PYTHONUNBUFFERED"] = "1"
     os.environ["PROCESS_RATE_LIMIT"] = "10000/minute"
     os.environ["PROCESS_BULK_RATE_LIMIT"] = "10000/minute"

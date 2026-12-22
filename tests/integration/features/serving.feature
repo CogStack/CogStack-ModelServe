@@ -134,14 +134,14 @@ Feature:
     Given CMS app is up and running
     When I send a POST request with the following training data
       | endpoint                                                    | file_name           | content_type        |
-      | /train_unsupervised??epochs=1&test_size=0.2&log_frequency=1 | sample_texts.json   | multipart/form-data |
+      | /train_unsupervised?epochs=1&test_size=0.2&log_frequency=1  | sample_texts.json   | multipart/form-data |
     Then the response should contain the training ID
     When I send a GET request to /train_eval_info with that ID
     Then the response should contain the training information
     When I send a GET request to /train_eval_metrics with that ID
     Then the response should contain the unsupervised evaluation metrics
 
-  @train
+  @eval
   Scenario: Evaluate served model
     Given CMS app is up and running
     When I send a POST request with the following trainer export

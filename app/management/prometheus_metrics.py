@@ -111,3 +111,17 @@ cms_num_of_gen_jobs_waiting = Gauge(
     "Number of generation jobs currently waiting in the queue",
     ["handler"],
 )
+
+# The counter metric to track the number of responses containing valid tool calls
+cms_num_of_valid_tool_calls = Counter(
+    "cms_num_of_valid_tool_calls",
+    "Total number of responses containing valid tool calls",
+    ["handler"],
+)
+
+# The counter metric to track the number of responses where tools were provided but no valid tool calls were generated
+cms_num_of_missing_tool_calls = Counter(
+    "cms_num_of_missing_tool_calls",
+    "Total number of responses where tools were provided but no valid tool calls were generated",
+    ["handler"],
+)

@@ -1,51 +1,12 @@
 import urllib3
 import cms_client
 from unittest.mock import MagicMock
-from cms_client.models.model_card import ModelCard
-from cms_client.models.model_type import ModelType
 from cms_client.models.text_with_annotations import TextWithAnnotations
 from cms_client.models.annotation import Annotation
 from app.mcp.tools.annotation.get_annotations import annotate
 from app.mcp.tools.annotation.get_redaction import redact
-from app.mcp.tools.metadata.get_model_info import model_info
 from app.mcp.tools.train_eval.get_train_eval_info import get_train_eval_info
 from app.mcp.tools.train_eval.get_train_eval_metrics import get_train_eval_metrics
-
-
-class TestModelInfoTool:
-    def test_model_info_success(self, mocker):
-        mock_api_instance = mocker.MagicMock()
-        mock_response = ModelCard(
-            api_version="api_version",
-            model_type=ModelType.MEDCAT_SNOMED,
-            model_description="model_description",
-            model_card={},
-        )
-        mock_api_instance.get_model_card.return_value = mock_response
-
-        output = model_info(mock_api_instance)
-        assert output == mock_response.to_dict()
-
-    def test_model_info_api_exception(self, mocker):
-        mock_api_instance = mocker.MagicMock()
-        mock_api_instance.get_model_card.side_effect = cms_client.exceptions.ApiException(reason="API error")
-
-        output = model_info(mock_api_instance)
-        assert output == {"status": "error", "reason": "API error"}
-
-    def test_model_info_timeout_error(self, mocker):
-        mock_api_instance = mocker.MagicMock()
-        mock_api_instance.get_model_card.side_effect = urllib3.exceptions.TimeoutError()
-
-        output = model_info(mock_api_instance)
-        assert output == {"status": "error", "reason": "Request timed out. Retrying or aborting gracefully."}
-
-    def test_model_info_general_exception(self, mocker):
-        mock_api_instance = mocker.MagicMock()
-        mock_api_instance.get_model_card.side_effect = Exception("Unexpected error")
-
-        output = model_info(mock_api_instance)
-        assert output == {"status": "error", "reason": "Unexpected error: Unexpected error"}
 
 
 class TestAnnotateTool:

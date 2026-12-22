@@ -7,6 +7,7 @@ from medcat.cat import CAT
 from app import __version__
 from app.domain import ModelType
 from app.model_services.medcat_model_umls import MedCATModelUmls
+from app.exception import ManagedModelException
 
 
 def test_model_name(medcat_umls_model):
@@ -114,3 +115,10 @@ def test_create_embeddings(medcat_umls_model):
         assert isinstance(emb, list)
         assert len(emb) > 0
         assert all(isinstance(x, float) for x in emb)
+
+
+def test_create_embeddings_unsupported_token_ids(medcat_umls_model):
+    with pytest.raises(ManagedModelException):
+        medcat_umls_model.create_embeddings([1, 2, 3])
+    with pytest.raises(ManagedModelException):
+        medcat_umls_model.create_embeddings([[1, 2, 3], [4, 5, 6]])
