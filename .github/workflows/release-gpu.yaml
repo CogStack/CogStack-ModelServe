@@ -1,8 +1,7 @@
-name: release
+name: release-gpu
 
 on:
-  release:
-    types: [published]
+  workflow_dispatch:
 
 env:
   REGISTRY: docker.io
@@ -40,7 +39,7 @@ jobs:
             python-version: "3.11"
       - name: Install dependencies
         run: |
-          uv sync --lock --extra dev --extra docs --extra llm
+          uv sync --locked --extra dev --extra docs --extra llm --extra mcp
           uv run python -m ensurepip
       - name: Run unit tests
         run: |
